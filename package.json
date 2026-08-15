@@ -1,7 +1,7 @@
 {
   "name": "@bryan-cmf/dsh-infra-observability",
   "description": "DSH-Plugin: structural observability layer — real tool/skill usage recording (tools/result), skill-catalog audit, and a watchdog with health/error events. No model self-reporting.",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.1-alpha.0",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -62,7 +62,8 @@
     "@deepseek-ai/schemastery": "^3.18.1",
     "@deepseek-ai/dsh-tools": "^0.1.0-rc.6",
     "@deepseek-ai/dsh-skill": "^0.1.0-rc.6",
-    "react": "^18.2.0"
+    "react": "^18.2.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "typescript": "^5.8.0",
@@ -72,6 +73,7 @@
     "@deepseek-ai/dsh-tools": "^0.1.0-rc.6",
     "@deepseek-ai/dsh-skill": "^0.1.0-rc.6",
     "react": "^18.2.0",
-    "@types/react": "^18.3.1"
+    "@types/react": "^18.3.1",
+    "zod": "^4.4.3"
   }
 }

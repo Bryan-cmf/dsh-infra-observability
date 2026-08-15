@@ -16,6 +16,7 @@
  *   `audit_skills` (catalog health), `infra_health` (runtime snapshot).
  */
 import z from '@deepseek-ai/schemastery'
+import { z as zod } from 'zod'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SkillSummary } from '@deepseek-ai/dsh-skill'
@@ -134,12 +135,14 @@ interface InfraState {
   recent: Array<{ seq: number; name: string; ok: boolean; code: string }>
 }
 
-const infraSchema = z.object({
-  turns: z.object({ started: z.number(), ended: z.number() }),
-  errors: z.number(),
-  tools: z.array(z.object({ name: z.string(), calls: z.number(), ok: z.number(), err: z.number() })),
-  skills: z.array(z.object({ name: z.string(), calls: z.number(), ok: z.number(), err: z.number() })),
-  recent: z.array(z.object({ seq: z.number(), name: z.string(), ok: z.boolean(), code: z.string() })),
+/** Projection schema — must be zod: session-projection settles values with
+ * schema.parse(); schemastery objects (used for Config above) have no .parse. */
+const infraSchema = zod.object({
+  turns: zod.object({ started: zod.number(), ended: zod.number() }),
+  errors: zod.number(),
+  tools: zod.array(zod.object({ name: zod.string(), calls: zod.number(), ok: zod.number(), err: zod.number() })),
+  skills: zod.array(zod.object({ name: zod.string(), calls: zod.number(), ok: zod.number(), err: zod.number() })),
+  recent: zod.array(zod.object({ seq: zod.number(), name: zod.string(), ok: zod.boolean(), code: zod.string() })),
 })
 
 function bumpCounter(record: Record<string, Counter>, key: string, ok: boolean): Record<string, Counter> {
@@ -158,13 +161,21 @@ function foldInfra(state: InfraState, event: SessionEventShape): InfraState {
     return { ...state, pending: { ...state.pending, [d.callId]: { name: d.name, skill: d.name === 'skill' ? skillNameOf(d.arguments) : '' } } }
   }
   if (event.type === 'tool/result') {
-    const d = event.data as { callId: string; error?: unknown; seq?: number }
-    const pending = state.pending[d.callId]
+    const d = event.data as { message?: { content?: Array<{ toolCallId?: string }> }; error?: unknown; seq?: number }
+    const callId = d.message?.content?.[0]?.toolCallId
+    let pendingKey = ''
+    if (typeof callId === 'string' && state.pending[callId] !== undefined) {
+      pendingKey = callId
+    } else {
+      pendingKey = Object.keys(state.pending)[0] ?? ''
+    }
+    if (pendingKey === '') return state
+    const pending = state.pending[pendingKey]
     if (!pending) return state
     const ok = d.error === undefined || d.error === null
     const code = ok ? '' : typeof d.error === 'object' && d.error !== null ? String((d.error as { code?: unknown }).code ?? 'error') : 'error'
     const remaining = { ...state.pending }
-    delete remaining[d.callId]
+    delete remaining[pendingKey]
     const recent = [...state.recent, { seq: d.seq ?? 0, name: pending.name, ok, code }]
     if (recent.length > 30) recent.shift()
     let next: InfraState = {

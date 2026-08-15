@@ -21,6 +21,14 @@ that replaces model self-reporting with **structural recording**:
 | `audit_skills` | Catalog totals, provider spread, warnings (missing description, non-kebab names), today's skill usage |
 | `infra_health` | Uptime, records kept, error counts, running agents, catalog size, watchdog state |
 
+## Dashboard (browser)
+
+The client half registers an **「觀測」view tab** (order 20, right of
+chat / trajectory) rendering a live per-session dashboard from the `infraView`
+session projection: turn counts, failure count, tool/skill TOP lists with
+success-rate bars, and the recent execution trail. Data updates as events
+commit — no refresh needed.
+
 ## Install
 
 ### Path A — Host composition (recommended, always-on)

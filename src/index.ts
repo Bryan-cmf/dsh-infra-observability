@@ -9,9 +9,11 @@
  *   nothing depends on the model reporting itself.
  * - `agent/error` / `agent/status` listeners track error totals and live
  *   agents; a timer watchdog alerts when errors spike in a 5-minute window.
+ * - A `infraView` session-projection unit folds the committed session log
+ *   into a per-session dashboard value (turns, per-tool/skill counters, recent
+ *   executions) that the browser view tab renders live.
  * - Three tools expose the layer: `usage_report` (aggregates + recent trail),
- *   `audit_skills` (catalog health: counts, warnings, usage), `infra_health`
- *   (runtime snapshot).
+ *   `audit_skills` (catalog health), `infra_health` (runtime snapshot).
  */
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -57,13 +59,9 @@ interface StatusEventPayload {
   agent?: { id?: unknown }
   status?: string
 }
-
-/** Structural view of the timer mixin (cordis-plugin-timer). */
-interface TimerLike {
-  interval(callback: () => void, delay: number): unknown
-}
-interface ObsCtx extends Context {
-  timer: TimerLike
+interface SessionEventShape {
+  type: string
+  data: unknown
 }
 
 interface UsageRecord {
@@ -109,6 +107,93 @@ function fmtCounters(title: string, bucket: Bucket, max = 15): string[] {
   return out
 }
 
+// ── infraView session projection (dashboard wire value) ─────────────────────
+
+interface InfraWireItem {
+  name: string
+  calls: number
+  ok: number
+  err: number
+}
+interface InfraWire {
+  turns: { started: number; ended: number }
+  errors: number
+  tools: InfraWireItem[]
+  skills: InfraWireItem[]
+  recent: Array<{ seq: number; name: string; ok: boolean; code: string }>
+}
+
+/** Plain-JSON fold state (projection cache precondition: no Maps). */
+interface InfraState {
+  started: number
+  ended: number
+  errors: number
+  pending: Record<string, { name: string; skill: string }>
+  tools: Record<string, Counter>
+  skills: Record<string, Counter>
+  recent: Array<{ seq: number; name: string; ok: boolean; code: string }>
+}
+
+const infraSchema = z.object({
+  turns: z.object({ started: z.number(), ended: z.number() }),
+  errors: z.number(),
+  tools: z.array(z.object({ name: z.string(), calls: z.number(), ok: z.number(), err: z.number() })),
+  skills: z.array(z.object({ name: z.string(), calls: z.number(), ok: z.number(), err: z.number() })),
+  recent: z.array(z.object({ seq: z.number(), name: z.string(), ok: z.boolean(), code: z.string() })),
+})
+
+function bumpCounter(record: Record<string, Counter>, key: string, ok: boolean): Record<string, Counter> {
+  const prev = record[key] ?? { calls: 0, ok: 0, err: 0 }
+  return {
+    ...record,
+    [key]: { calls: prev.calls + 1, ok: ok ? prev.ok + 1 : prev.ok, err: ok ? prev.err : prev.err + 1 },
+  }
+}
+
+function foldInfra(state: InfraState, event: SessionEventShape): InfraState {
+  if (event.type === 'turn/start') return { ...state, started: state.started + 1 }
+  if (event.type === 'turn/end') return { ...state, ended: state.ended + 1 }
+  if (event.type === 'tool/call') {
+    const d = event.data as { turn: number; callId: string; name: string; arguments: string }
+    return { ...state, pending: { ...state.pending, [d.callId]: { name: d.name, skill: d.name === 'skill' ? skillNameOf(d.arguments) : '' } } }
+  }
+  if (event.type === 'tool/result') {
+    const d = event.data as { callId: string; error?: unknown; seq?: number }
+    const pending = state.pending[d.callId]
+    if (!pending) return state
+    const ok = d.error === undefined || d.error === null
+    const code = ok ? '' : typeof d.error === 'object' && d.error !== null ? String((d.error as { code?: unknown }).code ?? 'error') : 'error'
+    const remaining = { ...state.pending }
+    delete remaining[d.callId]
+    const recent = [...state.recent, { seq: d.seq ?? 0, name: pending.name, ok, code }]
+    if (recent.length > 30) recent.shift()
+    let next: InfraState = {
+      ...state,
+      pending: remaining,
+      recent,
+      errors: state.errors + (ok ? 0 : 1),
+    }
+    next = { ...next, tools: bumpCounter(next.tools, pending.name, ok) }
+    if (pending.skill !== '') next = { ...next, skills: bumpCounter(next.skills, pending.skill, ok) }
+    return next
+  }
+  return state
+}
+
+function viewInfra(state: InfraState): InfraWire {
+  const toItems = (record: Record<string, Counter>): InfraWireItem[] =>
+    Object.entries(record)
+      .map(([name, c]) => ({ name, calls: c.calls, ok: c.ok, err: c.err }))
+      .sort((a, b) => b.calls - a.calls)
+  return {
+    turns: { started: state.started, ended: state.ended },
+    errors: state.errors,
+    tools: toItems(state.tools),
+    skills: toItems(state.skills),
+    recent: state.recent.slice(-20),
+  }
+}
+
 function apply(ctx: Context, config: ConfigType): void {
   const recent: UsageRecord[] = []
   const byDay = new Map<string, DayBucket>()
@@ -140,6 +225,18 @@ function apply(ctx: Context, config: ConfigType): void {
     for (const e of errorLog) if (e.ts >= cutoff) n += 1
     return n
   }
+
+  // ── dashboard projection (per-session, from the committed log) ────────────
+  ctx.inject(['sessionProjections'], (projectionCtx) => {
+    ;(projectionCtx as unknown as { sessionProjections: { register(d: unknown): unknown } }).sessionProjections.register({
+      key: 'infraView',
+      schema: infraSchema,
+      init: () => ({ started: 0, ended: 0, errors: 0, pending: {}, tools: {}, skills: {}, recent: [] }),
+      apply: (state: InfraState, event: SessionEventShape) => foldInfra(state, event),
+      view: viewInfra,
+      stateVersion: 1,
+    })
+  })
 
   // ── structural recording ──────────────────────────────────────────────────
   ctx.on('tools/result', (exec: ExecLike, result: ResultLike) => {
@@ -176,7 +273,7 @@ function apply(ctx: Context, config: ConfigType): void {
   })
 
   // ── watchdog ──────────────────────────────────────────────────────────────
-  const obs = ctx as unknown as ObsCtx
+  const obs = ctx as unknown as { timer: { interval(cb: () => void, ms: number): unknown } }
   obs.timer.interval(() => {
     const n = recentErrorCount(5 * 60 * 1000)
     if (n >= config.errorAlertThreshold) {

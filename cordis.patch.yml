@@ -1,0 +1,8 @@
+# @bryan-cmf/dsh-infra-observability — bundle patch layer.
+#
+# Inserted when this package is listed in a profile's `dsh.profile.bundles`.
+# The row registers event listeners and tools only — it publishes no service,
+# so it sits loose (no isolate realm needed).
+- insert:
+    - id: infra-observability
+      name: '@bryan-cmf/dsh-infra-observability'

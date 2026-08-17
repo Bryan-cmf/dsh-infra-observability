@@ -1,3 +1,5 @@
+> ⚠️ **此套件已併入 [`@bryan-cmf/dsh-insights`](https://github.com/Bryan-cmf/dsh-insights)(2026-08-17)。此 repo 僅保留作合併前歷史,後續迭代請到 dsh-insights。**
+
 # 🔭 Infra Observability — DSH-Plugin
 
 > **結構化觀測層**:真實的工具/技能使用記錄(`tools/result`)、技能目錄審計、看門狗。**零模型自報**——平台記什麼,報告就寫什麼。
